@@ -27,7 +27,7 @@ static struct { XrTime time; Pair pair; } history[192];
 static int head, count;
 static XrSpace historyBase;
 static bool resume, tracking;
-static bool autoRequest, autoAttempted;
+static bool autoRequest, autoAttempted, lostTracking;
 static XrTime autoStart;
 static XrTime lastFrame, retryAt;
 static int resumes, stopRetries, idleFrames;
@@ -177,7 +177,7 @@ static XrResult XRAPI_CALL onViews(XrSession session, const XrViewLocateInfo *in
         if(!announced){report("Ready. Dock both awake controllers; auto-align if enabled, or click left stick.");announced=true;}
         collect(info->space,info->displayTime);
         // One automatic request per OpenXR instance. Never realign during play.
-        if(!autoStart)autoStart=lastFrame;
+        if(!autoStart || lastFrame<autoStart)autoStart=lastFrame;
         autoRequest=false;
         if(!autoAttempted && !active && profile.automatic){
             Pair candidate;

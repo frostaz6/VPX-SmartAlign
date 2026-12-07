@@ -1,0 +1,10 @@
+{
+  "file_format_version": "1.0.0",
+  "api_layer": {
+    "name": "XR_APILAYER_LOCAL_smart_align",
+    "library_path": ".\\SmartAlign.dll",
+    "api_version": "1.0",
+    "implementation_version": "1",
+    "description": "VPX SmartAlign fixed-dock alignment"
+  }
+}
