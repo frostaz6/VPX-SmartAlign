@@ -3,6 +3,8 @@
 #include <wincrypt.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 #include <stdbool.h>
 #include <strsafe.h>
@@ -134,7 +136,8 @@ __declspec(dllexport) void SmartAlignPluginLoad(uint32_t session,const void *api
         return;
     }
     *wcsrchr(path,L'\\')=0;
-    if(!SetEnvironmentVariableW(L"SMARTALIGN_TRIAL",state==3?L"1":NULL))return;
+    if(state==3){if(!SetEnvironmentVariableW(L"SMARTALIGN_TRIAL",L"1"))return;}
+    else SetEnvironmentVariableW(L"SMARTALIGN_TRIAL",NULL);
     if(!SetEnvironmentVariableW(L"SMARTALIGN_LOG",logFile) ||
        !SetEnvironmentVariableW(L"SMARTALIGN_PROFILE",profile) ||
        !prepend(L"XR_API_LAYER_PATH",path) ||

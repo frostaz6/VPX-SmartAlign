@@ -25,7 +25,7 @@ The build runs the portable geometry checks and generates dist/SmartAlign.exe pl
 3. Determine the yaw from the projected left-to-right dock baseline to the physical lockbar's left-to-right axis. Positive rotates the baseline from +X toward +Z in OpenXR (clockwise on a top view with +Z down). Enter -180 to +180 degrees.
 4. Measure the offset from the midpoint of the two grip origins to the lockbar center, in cabinet axes: right positive, forward away from the player positive, up positive. For a rear-right dock, right and forward are usually negative. Example values are NOT measurements of your cabinet.
 5. Install/save. First test with automatic alignment off: enter VR, wake and dock both controllers, look at them, then click left stick. Enable automatic alignment after confirming fit. A newer VPX binary needs explicit trial consent.
-6. View log in the utility if tracking fails. The plugin does not silently reuse an old pose. Disable in the utility or VPX plugin settings; restore the original INI backup to reverse global scale/binding changes.
+6. View log in the utility if tracking fails. A manual alignment attempt with both controllers tracked logs their measured horizontal spacing and signed height difference, even if the profile does not match. The plugin does not silently reuse an old pose. Disable in the utility or VPX plugin settings; restore the original INI backup to reverse global scale/binding changes.
 
 ## Limitations and next milestones
 

@@ -85,9 +85,9 @@ sealed class SmartAlign : Form {
         if(!File.Exists(exe.Text)||!Path.GetFileName(exe.Text).Equals("VPinballX_BGFX64.exe",StringComparison.OrdinalIgnoreCase))throw new Exception("Select your VPinballX_BGFX64.exe.");
         if(!File.Exists(ini.Text))throw new Exception("Select your existing VPX settings INI.");
         string target=Target,settings=Path.Combine(target,"settings");
-        string old=File.ReadAllText(ini.Text,Bytes),bom=Bytes.GetString(Encoding.UTF8.GetPreamble());
+        string bom=Bytes.GetString(Encoding.UTF8.GetPreamble());
         // Read bytes without losing a BOM or non-ASCII settings.
-        old=Bytes.GetString(File.ReadAllBytes(ini.Text));
+        string old=Bytes.GetString(File.ReadAllBytes(ini.Text));
         bool marked=old.StartsWith(bom,StringComparison.Ordinal);
         string next=marked?old.Substring(bom.Length):old;
         if(old.StartsWith("\u00ff\u00fe",StringComparison.Ordinal)||old.StartsWith("\u00fe\u00ff",StringComparison.Ordinal))throw new Exception("UTF-16 INI is not supported in this preview.");

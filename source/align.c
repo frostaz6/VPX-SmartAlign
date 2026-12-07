@@ -255,6 +255,12 @@ static XrResult XRAPI_CALL onLocate(XrSpace space, XrSpace base, XrTime time, Xr
         start = time;
         lostTracking=!tracking;
         report("Sampling. Keep both controllers still and visible.");
+        if(tracking && count){
+            Pair raw=history[(head+191)%192].pair;
+            char diagnostic[180];
+            snprintf(diagnostic,sizeof diagnostic,"Measured horizontal grip separation %.2f cm; right-minus-left height %.2f cm.",100*hypot(raw.right.x-raw.left.x,raw.right.z-raw.left.z),100*(raw.right.y-raw.left.y));
+            report(diagnostic);
+        }
         if (!readProfile())
             finish("Invalid profile. Save the measurements again and retry.");
 

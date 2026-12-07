@@ -14,7 +14,7 @@ int main(void){
         check(near(ro.x-lo.x,-.65*s)&&near(ro.z-lo.z,.65*c),"yaw");
         check(near((lo.x+ro.x)/2,1+.25*s-c),"right/forward X");
         check(near((lo.z+ro.z)/2,2-.25*c-s),"right/forward Z");
-        r.x+=.2;check(!solveDock(p,l,r,&lo,&ro),"wrong spacing");
+        r.x+=.2*c;r.z+=.2*s;check(!solveDock(p,l,r,&lo,&ro),"wrong spacing");
     }
     Vec l={0,0,0},r={.12,0,0},a,b;
     check(!solveDock(p,l,r,&a,&b),"wrong vertical difference");
