@@ -1,0 +1,47 @@
+name: SmartAlign build
+on:
+  push:
+    branches: [smartalign-v0.1, main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cc -std=c11 -Wall -Wextra -pedantic source/geometry_test.c -lm -o /tmp/geometry-test && /tmp/geometry-test
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-clang
+          update: false
+      - name: Locate compiler
+        shell: msys2 {0}
+        run: echo "SMARTALIGN_CLANG=$(cygpath -w "$(command -v clang)")" >> "$GITHUB_ENV"
+      - name: Fetch pinned OpenXR headers
+        shell: pwsh
+        run: |
+          $include = Join-Path $env:RUNNER_TEMP 'smartalign-include'
+          New-Item -ItemType Directory -Force "$include/openxr" | Out-Null
+          $base = 'https://raw.githubusercontent.com/vpinball/vpinball/af26b2d9392b4c9ec3e3edff4bbd69562085a44c/third-party/include/openxr'
+          foreach ($name in @('openxr.h','openxr_platform_defines.h','openxr_loader_negotiation.h')) {
+            Invoke-WebRequest "$base/$name" -OutFile "$include/openxr/$name"
+          }
+          "SMARTALIGN_INCLUDE=$include" >> $env:GITHUB_ENV
+      - name: Compile Windows package
+        shell: powershell
+        run: |
+          $env:Path = "$(Split-Path $env:SMARTALIGN_CLANG);$env:Path"
+          ./source/Build.ps1 -Compiler $env:SMARTALIGN_CLANG -OpenXRInclude $env:SMARTALIGN_INCLUDE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VPX-SmartAlign-win64-preview
+          path: dist/
+          if-no-files-found: error

@@ -3,6 +3,8 @@
 #include <wincrypt.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 #include <stdbool.h>
 #include <strsafe.h>
@@ -71,7 +73,7 @@ static bool candidate(const wchar_t *exe,DWORD *ms,DWORD *ls){
     free(data);
     return ok && product;
 }
-__declspec(dllexport) int DockAlignCheckBuild(const wchar_t *exe,const wchar_t *root,int ask){
+__declspec(dllexport) int SmartAlignCheckBuild(const wchar_t *exe,const wchar_t *root,int ask){
     char hex[65];
     const wchar_t *name=wcsrchr(exe,L'\\');
     if(!name || _wcsicmp(name+1,L"VPinballX_BGFX64.exe") || !fingerprint(exe,hex))return 0;
@@ -85,19 +87,19 @@ __declspec(dllexport) int DockAlignCheckBuild(const wchar_t *exe,const wchar_t *
     if(f){fread(decision,1,sizeof(decision)-1,f);fclose(f);}
     int state=!strcmp(decision,"allow")?3:!strcmp(decision,"skip")?4:2;
     if(!ask || (ask==1 && state!=2))return state;
-    StringCchPrintfW(message,768,L"VPX BGFX %u.%u.%u.%u has not been verified with Ghostie's DockAlign.\n\n"
+    StringCchPrintfW(message,768,L"VPX BGFX %u.%u.%u.%u has not been verified with VPX SmartAlign.\n\n"
         L"Try VR alignment with this build? Tracking or table placement may be wrong if VPX changed its controller handling.\n\n"
-        L"Yes enables a trial. No skips alignment. DockAlign remembers your choice for this executable only. "
-        L"Change it under Automatic alignment. Cancel keeps your previous choice.",
+        L"Yes enables a trial. No skips alignment. SmartAlign remembers your choice for this executable only. "
+        L"Delete the saved compatibility choice with VPX closed to change it. Cancel keeps your previous choice.",
         HIWORD(ms),LOWORD(ms),HIWORD(ls),LOWORD(ls));
-    int answer=MessageBoxW(NULL,message,L"Ghostie's DockAlign  /  Untested VPX build",
+    int answer=MessageBoxW(NULL,message,L"VPX SmartAlign  /  Untested VPX build",
         MB_YESNOCANCEL|MB_ICONWARNING|MB_DEFBUTTON2|MB_SETFOREGROUND);
     if(answer!=IDYES && answer!=IDNO)return state;
     f=_wfopen(file,L"wb");
     bool saved=false;
     if(f){bool wrote=fputs(answer==IDYES?"allow":"skip",f)>=0;saved=fclose(f)==0 && wrote;}
     if(!saved){
-        MessageBoxW(NULL,L"Could not save your choice in DockAlign settings. Alignment was skipped.",L"Ghostie's DockAlign",MB_ICONWARNING);
+        MessageBoxW(NULL,L"Could not save your choice in SmartAlign settings. Alignment was skipped.",L"VPX SmartAlign",MB_ICONWARNING);
         return 2;
     }
     return answer==IDYES?3:4;
@@ -108,95 +110,40 @@ static bool prepend(const wchar_t *key,const wchar_t *item) {
     if(FAILED(StringCchPrintfW(value,N,L"%ls%ls%ls",item,*old?L";":L"",old))) return false;
     return SetEnvironmentVariableW(key,value)!=0;
 }
-// Public x64 ABI prefixes from MsgPlugin.h and VPXPlugin.h. Only query
-// the active table during OnGameStart, when VPX guarantees it exists.
-typedef void (*Event)(unsigned,void*,void*);
-typedef struct {
-    void *endpoint,*info;
-    unsigned (*id)(const char*,const char*);
-    void (*subscribe)(unsigned,unsigned,Event,void*);
-    void (*unsubscribe)(unsigned,Event,void*);
-    void (*broadcast)(unsigned,unsigned,void*);
-    void *send;
-    void (*release)(unsigned);
-} Messages;
-typedef struct {const char *path;float width,height;} TableInfo;
-typedef struct {void *info;void (*table)(TableInfo*);} PlayerAPI;
-static const Messages *messages;
-static unsigned endpoint,startId;
-static void started(unsigned id,void *ctx,void *data){
-    (void)id;(void)ctx;(void)data;
-    SetEnvironmentVariableW(L"DOCKALIGN_TABLE",NULL);
-    PlayerAPI *player=NULL;
-    unsigned query=messages->id("VPX","GetAPI");
-    messages->broadcast(endpoint,query,&player);
-    messages->release(query);
-    if(!player || !player->table)return;
-    TableInfo info={0};player->table(&info);
-    static wchar_t table[N];
-    if(info.path && (MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,info.path,-1,table,N) ||
-                     MultiByteToWideChar(CP_ACP,0,info.path,-1,table,N)))
-        if(SetEnvironmentVariableW(L"DOCKALIGN_TABLE",table)){
-            FILE *log=_wfopen(logFile,L"a");
-            if(log){fputs("Active table identified for position capture.\n",log);fclose(log);}
-        }
-}
-__declspec(dllexport) void DockAlignPluginLoad(uint32_t session,const void *api) {
+__declspec(dllexport) void SmartAlignPluginLoad(uint32_t session,const void *api) {
     (void)session; (void)api;
-    if(GetEnvironmentVariableW(L"DOCKALIGN_PROFILE",value,N))return;
+    if(GetEnvironmentVariableW(L"SMARTALIGN_PROFILE",value,N))return;
     DWORD len=GetModuleFileNameW(NULL,value,N);
     if(!len || len>=N || !wcsrchr(value,L'\\') ||
        _wcsicmp(wcsrchr(value,L'\\')+1,L"VPinballX_BGFX64.exe"))return;
     HMODULE mod;
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        (LPCWSTR)&DockAlignPluginLoad,&mod)) return;
+        (LPCWSTR)&SmartAlignPluginLoad,&mod)) return;
     DWORD n=GetModuleFileNameW(mod,path,N);
     if(!n || n>=N || !wcsrchr(path,L'\\')) return;
     *wcsrchr(path,L'\\')=0;
-    if(FAILED(StringCchCatW(path,N,L"\\home.bin"))) return;
-    FILE *f=_wfopen(path,L"rb");
-    if(!f) return;
-    size_t count=fread(home,sizeof(wchar_t),N,f);
-    fclose(f);
-    if(!count || count>=N) return;
-    home[count]=0;
+    if(FAILED(StringCchCopyW(home,N,path)))return;
+    FILE *f;
     if(FAILED(StringCchPrintfW(profile,N,L"%ls\\settings\\cabinet.txt",home)) ||
        FAILED(StringCchPrintfW(logFile,N,L"%ls\\settings\\alignment.log",home)) ||
-       FAILED(StringCchPrintfW(path,N,L"%ls\\layer\\DockAlign.dll",home)) ||
+       FAILED(StringCchPrintfW(path,N,L"%ls\\layer\\SmartAlign.dll",home)) ||
        GetFileAttributesW(profile)==INVALID_FILE_ATTRIBUTES || GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES) return;
-    int state=DockAlignCheckBuild(value,home,1);
+    int state=SmartAlignCheckBuild(value,home,1);
     if(state!=1 && state!=3){
         f=_wfopen(logFile,L"a");
-        if(f){fprintf(f,"Alignment skipped. %s See Automatic alignment in Ghostie's DockAlign.\n",
+        if(f){fprintf(f,"Alignment skipped. %s See the SmartAlign settings folder.\n",
             state==0?"Expected a Windows x64 VPX BGFX build from 10.8.1.5436 onward.":"Untested build not enabled.");fclose(f);}
         return;
     }
     *wcsrchr(path,L'\\')=0;
-    if(!SetEnvironmentVariableW(L"DOCKALIGN_TRIAL",state==3?L"1":NULL))return;
-    if(!SetEnvironmentVariableW(L"DOCKALIGN_LOG",logFile) ||
-       !SetEnvironmentVariableW(L"DOCKALIGN_PROFILE",profile) ||
+    if(state==3){if(!SetEnvironmentVariableW(L"SMARTALIGN_TRIAL",L"1"))return;}
+    else SetEnvironmentVariableW(L"SMARTALIGN_TRIAL",NULL);
+    if(!SetEnvironmentVariableW(L"SMARTALIGN_LOG",logFile) ||
+       !SetEnvironmentVariableW(L"SMARTALIGN_PROFILE",profile) ||
        !prepend(L"XR_API_LAYER_PATH",path) ||
-       !prepend(L"XR_ENABLE_API_LAYERS",L"XR_APILAYER_LOCAL_dock_align")) return;
+       !prepend(L"XR_ENABLE_API_LAYERS",L"XR_APILAYER_LOCAL_smart_align")) return;
     SetEnvironmentVariableW(L"DISABLE_XR_APILAYER_VIRTUALDESKTOP_OCULUS_COMPATIBILITY",L"1");
-    SetEnvironmentVariableW(L"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS",L"1");
-    SetEnvironmentVariableW(L"DOCKALIGN_NATIVE",L"1");
-    typedef bool (*Hint)(const char*,const char*,int);
-    HMODULE sdl=GetModuleHandleW(L"SDL364.dll");
-    Hint set=sdl?(Hint)GetProcAddress(sdl,"SDL_SetHintWithPriority"):NULL;
-    if(set) set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS","1",2);
-    if(api && !messages){
-        messages=api;endpoint=session;
-        startId=messages->id("VPX","OnGameStart");
-        messages->subscribe(session,startId,started,NULL);
-    }
     f=_wfopen(logFile,L"a");
-    if(f){fprintf(f,"Automatic DockAlign enabled in VPX (PID %lu).\n",GetCurrentProcessId()); fclose(f);}
+    if(f){fprintf(f,"Automatic SmartAlign enabled in VPX (PID %lu).\n",GetCurrentProcessId()); fclose(f);}
 }
-__declspec(dllexport) void DockAlignPluginUnload(void) {
-    if(messages){
-        messages->unsubscribe(startId,started,NULL);
-        messages->release(startId);messages=NULL;
-        SetEnvironmentVariableW(L"DOCKALIGN_TABLE",NULL);
-    }
-    // Keep the process-local layer enabled for subsequent tables in the editor.
-}
+__declspec(dllexport) void SmartAlignPluginUnload(void) { /* process-local layer remains available */ }

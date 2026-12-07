@@ -5,16 +5,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
-#include <mmsystem.h>
+#include "geometry.h"
 #include <wchar.h>
 
 typedef XrVector3f Point;
 typedef struct {
     Point left, right;
 } Pair;
-typedef struct {
-    double width, right, forward, up;
-} Profile;
+
 typedef struct {
     int count;
     XrTime first, last;
@@ -27,10 +25,10 @@ static Samples samples;
 // Only the most recent tracked positions in the current reference space are eligible.
 static struct { XrTime time; Pair pair; } history[192];
 static int head, count;
-static XrSpace historyBase, lastBase;
-static Profile lastProfile;
-static Pair lastLock;
-static bool haveLock, resume, tracking;
+static XrSpace historyBase;
+static bool resume, tracking;
+static bool autoRequest, autoAttempted, lostTracking;
+static XrTime autoStart;
 static XrTime lastFrame, retryAt;
 static int resumes, stopRetries, idleFrames;
 static wchar_t logPath[32768];
@@ -52,164 +50,12 @@ static Pair result;
 static ULONGLONG stopAfter;
 static bool warned, passthrough, announced;
 static unsigned waitingFrames;
-enum Cue { CUE_OFF, CUE_TAP, CUE_CHIME, CUE_DEFAULT, CUE_INFORMATION, CUE_WARNING, CUE_VOICE };
-static wchar_t capturePath[32768];
-static wchar_t soundSettings[32768], cueFiles[4][32768];
-static enum Cue lockCue, pendingCue, missingCue, timeoutCue;
-static bool lostTracking;
-static ULONGLONG voiceUntil;
-static ULONGLONG earliestLockCue, pendingCueTime;
-
-static void siblingPath(wchar_t *out, const wchar_t *file, const wchar_t *name) {
-    const wchar_t *slash=wcsrchr(file,L'\\');
-    const wchar_t *forward=wcsrchr(file,L'/');
-    if(forward && (!slash || forward>slash))slash=forward;
-    out[0]=0;
-    if(!slash)return;
-    size_t prefix=(size_t)(slash-file)+1;
-    if(prefix+wcslen(name)>=32768)return;
-    wmemcpy(out,file,prefix);
-    wcscpy(out+prefix,name);
-}
-
-static void findSoundFiles(void) {
-    static wchar_t layerFile[32768];
-    HMODULE module;
-    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        (LPCWSTR)&findSoundFiles,&module))return;
-    DWORD length=GetModuleFileNameW(module,layerFile,32768);
-    if(!length || length>=32768)return;
-    siblingPath(cueFiles[0],layerFile,L"Soft tap.wav");
-    siblingPath(cueFiles[1],layerFile,L"Rising chime.wav");
-    siblingPath(cueFiles[2],layerFile,L"Check controllers.wav");
-    siblingPath(cueFiles[3],layerFile,L"Alignment timeout.wav");
-}
-
-static enum Cue parseCue(const char *value, enum Cue fallback) {
-    const char *keys[]={"off","tap","chime","default","information","warning"};
-    for(size_t i=0;i<sizeof(keys)/sizeof(keys[0]);i++)
-        if(!strcmp(value,keys[i]))return (enum Cue)i;
-    return fallback;
-}
-
-static bool playCue(enum Cue cue) {
-    switch(cue){
-        case CUE_TAP:
-        case CUE_CHIME: return PlaySoundW(cueFiles[cue-CUE_TAP],NULL,SND_FILENAME|SND_ASYNC|SND_NODEFAULT)!=0;
-        case CUE_DEFAULT: return MessageBeep(MB_OK)!=0;
-        case CUE_INFORMATION: return MessageBeep(MB_ICONASTERISK)!=0;
-        case CUE_WARNING: return MessageBeep(MB_ICONEXCLAMATION)!=0;
-        default: return false;
-    }
-}
-
-static void alert(enum Cue cue,int file) {
-    if(cue!=CUE_VOICE){playCue(cue);return;}
-    if(PlaySoundW(cueFiles[file],NULL,SND_FILENAME|SND_ASYNC|SND_NODEFAULT))
-        voiceUntil=GetTickCount64()+4500;
-    else playCue(CUE_WARNING);
-}
-
-static enum Cue alertChoice(const char *key,enum Cue fallback) {
-    return !strcmp(key,"voice")?CUE_VOICE:parseCue(key,fallback);
-}
-
-static void playStartCue(void) {
-    char startKey[32]={0},lockKey[32]={0},missingKey[32]={0},timeoutKey[32]={0};
-    FILE *file=_wfopen(soundSettings,L"r");
-    if(file){
-        fscanf(file,"%31s %31s %31s %31s",startKey,lockKey,missingKey,timeoutKey);
-        fclose(file);
-    }
-    enum Cue startCue=parseCue(startKey,CUE_TAP);
-    lockCue=parseCue(lockKey,CUE_CHIME);
-    // Respect old profiles that explicitly muted both cues.
-    enum Cue fallback=startCue==CUE_OFF && lockCue==CUE_OFF ? CUE_OFF : CUE_VOICE;
-    missingCue=alertChoice(missingKey,fallback);
-    timeoutCue=alertChoice(timeoutKey,fallback);
-    if(GetTickCount64()<voiceUntil)PlaySoundW(NULL,NULL,0);
-    voiceUntil=0;
-    if(!tracking)startCue=CUE_OFF;
-    pendingCue=CUE_OFF;
-    // A pair that is already still can lock in this frame. Give the start cue
-    // time to play before requesting the success sound.
-    unsigned cueGap=startCue==CUE_TAP?250:450;
-    earliestLockCue=playCue(startCue)?GetTickCount64()+cueGap:0;
-}
-
-static void playLockCue(void) {
-    if(lockCue==CUE_OFF)return;
-    if(GetTickCount64()>=earliestLockCue)playCue(lockCue);
-    else{
-        pendingCue=lockCue;
-        pendingCueTime=earliestLockCue;
-    }
-}
-
-static void playPendingCue(void) {
-    if(pendingCue!=CUE_OFF && GetTickCount64()>=pendingCueTime){
-        playCue(pendingCue);
-        pendingCue=CUE_OFF;
-    }
-}
-
 static void report(const char *message) {
     FILE *file = _wfopen(logPath, L"a");
     if (file) {
         fprintf(file, "%s\n", message);
         fclose(file);
     }
-}
-
-// Record only the last delivered pair. VPX resets TableZ at this point.
-// Store the source and baseline so a later import cannot stack corrections.
-static ULONGLONG lastToken;
-static void startSaver(void){
-    static wchar_t flag[32768],exe[32768],cmd[32768];
-    siblingPath(flag,profilePath,L"auto-save.txt");
-    if(!lastToken || GetFileAttributesW(flag)==INVALID_FILE_ATTRIBUTES)return;
-    HMODULE mod;
-    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        (LPCWSTR)&startSaver,&mod))return;
-    DWORD n=GetModuleFileNameW(mod,exe,32768);
-    if(!n || n>=32768)return;
-    wchar_t *p=wcsrchr(exe,L'\\');if(!p)return;*p=0;
-    p=wcsrchr(exe,L'\\');if(!p || _wcsicmp(p,L"\\layer") || n>32700)return;
-    wcscpy(p,L"\\DockAlign.exe");
-    swprintf(cmd,32768,L"\"%ls\" --finish-alignment %llu",exe,lastToken);
-    STARTUPINFOW si={0};si.cb=sizeof(si);
-    PROCESS_INFORMATION pi={0};
-    if(CreateProcessW(exe,cmd,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi)){
-        CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
-    }else report("Could not start automatic save. Open DockAlign to review.");
-    lastToken=0;
-}
-static void recordLock(void) {
-    const wchar_t *cmd=GetCommandLineW();
-    const char *source=getenv("DOCKALIGN_PRIVATE_CAPTURE")?"private":"normal";
-    if(!strcmp(source,"normal")){
-        for(;*cmd;cmd++)
-            if((*cmd==L'-'||*cmd==L'/') && (!_wcsnicmp(cmd+1,L"ini",3)||!_wcsnicmp(cmd+1,L"prefpath",8)))
-                source="custom";
-    }
-    FILETIME ft;
-    GetSystemTimePreciseAsFileTime(&ft);
-    ULARGE_INTEGER token;
-    token.LowPart=ft.dwLowDateTime;token.HighPart=ft.dwHighDateTime;
-    // Match the yaw and lateral offset VPX derives from this exact pair.
-    double angle=atan2(-(result.right.z-result.left.z),result.right.x-result.left.x);
-    double yaw=angle*57.29577951308232;
-    double x=-50*((result.right.x+result.left.x)*cos(angle)-(result.right.z+result.left.z)*sin(angle));
-    FILE *out=_wfopen(capturePath,L"wb");
-    if(!out){report("Could not record this lock for height capture.");return;}
-    double y=-50*((result.right.x+result.left.x)*sin(angle)+(result.right.z+result.left.z)*cos(angle));
-    static wchar_t table[32768];
-    static char utf[131072];
-    DWORD n=GetEnvironmentVariableW(L"DOCKALIGN_TABLE",table,32768);
-    if(!n || n>=32768 || !WideCharToMultiByte(CP_UTF8,0,table,-1,utf,sizeof utf,NULL,NULL))utf[0]=0;
-    fprintf(out,"v2 %llu %lu %s %.8f %.8f %.8f %.8f %.8f %.8f %.8f\n%s\n",
-        token.QuadPart,GetCurrentProcessId(),source,profile.up,yaw,x,y,profile.width,profile.right,profile.forward,utf);
-    if(!fclose(out))lastToken=token.QuadPart;
 }
 
 static bool readProfile(void) {
@@ -222,8 +68,9 @@ static bool readProfile(void) {
     if (!ok)
         return false;
     Profile p;
-    if (sscanf(values, "%lf %lf %lf %lf", &p.width, &p.right, &p.forward, &p.up) != 4 ||
-        !(p.width >= 0.1 && p.width <= 1.5 && fabs(p.right) <= 1 && fabs(p.forward) <= 1 && fabs(p.up) <= 1))
+    char extra;
+    if (sscanf(values, "%lf %lf %lf %lf %lf %lf %lf %d %c", &p.width, &p.right, &p.forward, &p.up,
+               &p.yaw, &p.span, &p.dy, &p.automatic, &extra) != 8 || !validProfile(p))
         return false;
     profile = p;
     return true;
@@ -236,8 +83,7 @@ static bool credible(Point p) { return fabs(p.x) < 1000 && fabs(p.y) < 1000 && f
 // Average a short, continuous window. Never substitute an old pose for missing tracking.
 static bool sample(XrTime time, Pair p, Pair *out) {
     double span = hypot(p.right.x - p.left.x, p.right.z - p.left.z);
-    if (!credible(p.left) || !credible(p.right) || span < 0.15 || span > 1.5 ||
-        fabs(p.left.y - p.right.y) > 0.12) {
+    if (!credible(p.left) || !credible(p.right) || !matchesDock(profile,span,p.right.y-p.left.y)) {
         samples.count = 0;
         return false;
     }
@@ -256,17 +102,11 @@ static bool sample(XrTime time, Pair p, Pair *out) {
     if (time - samples.first < 300000000 || samples.count < 12)
         return false;
     double *a = samples.sum[0], *b = samples.sum[1];
-    double dx = b[0] - a[0], dz = b[2] - a[2], length = hypot(dx, dz);
-    if (length < 0.12 * samples.count)
-        return false;
-    double x = dx / length, z = dz / length, divisor = 2.0 * samples.count;
-    // OpenXR is right handed. Facing down the table is local -Z.
-    double cx = (a[0] + b[0]) / divisor + profile.right * x + profile.forward * z;
-    double cy = (a[1] + b[1]) / divisor + profile.up;
-    double cz = (a[2] + b[2]) / divisor + profile.right * z - profile.forward * x;
-    double half = profile.width / 2;
-    out->left = (Point){cx - half * x, cy, cz - half * z};
-    out->right = (Point){cx + half * x, cy, cz + half * z};
+    double n=samples.count;
+    Vec l={a[0]/n,a[1]/n,a[2]/n}, r={b[0]/n,b[1]/n,b[2]/n}, lo,ro;
+    if(!solveDock(profile,l,r,&lo,&ro)) return false;
+    out->left=(Point){(float)lo.x,(float)lo.y,(float)lo.z};
+    out->right=(Point){(float)ro.x,(float)ro.y,(float)ro.z};
     return true;
 }
 
@@ -321,7 +161,7 @@ static bool settled(XrSpace base,XrTime time,Pair *out) {
     return ok;
 }
 
-static const char lostMessage[]="Tracking lost. Alignment cancelled. Wake and dock both controllers, then press recenter again.";
+static const char lostMessage[]="Tracking lost. Alignment cancelled. Wake and dock both controllers, then press the cabinet alignment key or click the left stick to retry.";
 static bool expired(XrTime time) { return time<start || time-start>8000000000LL; }
 
 static XrResult XRAPI_CALL onViews(XrSession session, const XrViewLocateInfo *info, XrViewState *state,
@@ -329,14 +169,21 @@ static XrResult XRAPI_CALL onViews(XrSession session, const XrViewLocateInfo *in
     XrResult rc = views(session, info, state, capacity, count, output);
     if (rc == XR_SUCCESS && capacity) {
         AcquireSRWLockExclusive(&lock);
-        playPendingCue();
         if(!leftSpace || !rightSpace || !stick){
             if(++waitingFrames==180)report("Alignment inactive. Expected VPX grip poses or thumbstick action missing. Native tracking continues.");
             ReleaseSRWLockExclusive(&lock);
             return rc;
         }
-        if(!announced){report("Ready. Dock both awake controllers and tap alignment once.");announced=true;}
+        if(!announced){report("Ready. Dock both awake controllers; auto-align if enabled, or press the cabinet alignment key.");announced=true;}
         collect(info->space,info->displayTime);
+        // One automatic request per OpenXR instance. Never realign during play.
+        if(!autoStart || lastFrame<autoStart)autoStart=lastFrame;
+        autoRequest=false;
+        if(!autoAttempted && !active && profile.automatic){
+            Pair candidate;
+            if(lastFrame-autoStart>30000000000LL){autoAttempted=true;report("Automatic alignment window expired; press the cabinet alignment key or click left stick to retry.");}
+            else if(settled(historyBase,lastFrame,&candidate))autoRequest=true;
+        }
         // Latch loss even if VPX skips querying grips on this frame. A newly
         // tracked pair may be in the player's hands rather than the holders.
         if(active && !finished && !tracking)lostTracking=true;
@@ -351,11 +198,11 @@ static XrResult XRAPI_CALL onViews(XrSession session, const XrViewLocateInfo *in
             if(lostTracking){
                 // The VPX toggle is already off. Never pulse it back on here.
                 active=ready=false;
-                alert(missingCue,2);
+                MessageBeep(MB_ICONWARNING);
                 report(lostMessage);
             } else if(expired(lastFrame)) {
                 active=ready=false;
-                alert(timeoutCue,3);
+                MessageBeep(MB_ICONWARNING);
                 report("Timed out while waiting for both grips. Previous position retained.");
 
             } else if(idleFrames>=3 && lastFrame>=retryAt && resumes<4 && settled(historyBase,lastFrame,&candidate)) {
@@ -404,31 +251,32 @@ static XrResult XRAPI_CALL onLocate(XrSpace space, XrSpace base, XrTime time, Xr
         finished = ready = false;
         resumes=0;
         retryAt=time+100000000;
-        lastToken=0;DeleteFileW(capturePath);
+        autoAttempted=true;autoRequest=false;
         start = time;
         lostTracking=!tracking;
         report("Sampling. Keep both controllers still and visible.");
+        if(tracking && count){
+            Pair raw=history[(head+191)%192].pair;
+            char diagnostic[180];
+            snprintf(diagnostic,sizeof diagnostic,"Measured horizontal grip separation %.2f cm; right-minus-left height %.2f cm.",100*hypot(raw.right.x-raw.left.x,raw.right.z-raw.left.z),100*(raw.right.y-raw.left.y));
+            report(diagnostic);
+        }
         if (!readProfile())
             finish("Invalid profile. Save the measurements again and retry.");
-        else
-            playStartCue();
+
     }
     if(!finished && lostTracking){
         ready=false;
-        alert(missingCue,2);
+        MessageBeep(MB_ICONWARNING);
         finish(lostMessage);
     }
     if (!finished && space == leftSpace) {
         ready = false;
         if (expired(time)) {
-            alert(timeoutCue,3);
-            finish("Timed out. Keep both grips still and level. Previous position retained.");
+            MessageBeep(MB_ICONWARNING);
+            finish("Timed out. Keep both controllers seated in the configured dock. Previous position retained.");
         }
         if(!finished && settled(base,time,&result)) {
-            // Suppress tiny shifts on an unchanged dock. Explicit profile edits always win.
-            if(haveLock && lastBase==base && !memcmp(&profile,&lastProfile,sizeof profile)
-                && distance(result.left,lastLock.left)<0.015 && distance(result.right,lastLock.right)<0.015)
-                result=lastLock;
             ready = true;
             pairTime = time;
             pairBase = base;
@@ -439,15 +287,13 @@ static XrResult XRAPI_CALL onLocate(XrSpace space, XrSpace base, XrTime time, Xr
         out->pose.position = result.right;
         out->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT;
         ready = false;
-        lastBase=base; lastProfile=profile; lastLock=result; haveLock=true;
         char message[220];
         snprintf(message, sizeof message,
                  "Locked. Width %.1f cm, height %.1f cm, measured grip spacing %.1f cm (%d samples).",
                  profile.width * 100, result.left.y * 100,
                  distance(samples.anchor.left, samples.anchor.right) * 100, samples.count);
-        recordLock();
         finish(message);
-        playLockCue();
+        MessageBeep(MB_OK);
     }
     ReleaseSRWLockExclusive(&lock);
     return XR_SUCCESS;
@@ -465,9 +311,10 @@ static XrResult XRAPI_CALL onButton(XrSession session, const XrActionStateGetInf
         state->isActive = state->changedSinceLastSync = XR_TRUE;
         state->currentState = XR_FALSE;
         releaseButton = false;
-    } else if ((resume || (pendingStop && GetTickCount64() >= stopAfter)) &&
+    } else if ((autoRequest || resume || (pendingStop && GetTickCount64() >= stopAfter)) &&
                !state->currentState && !state->changedSinceLastSync) {
         state->isActive = state->changedSinceLastSync = state->currentState = XR_TRUE;
+        if(autoRequest){autoRequest=false;autoAttempted=true;report("Automatic alignment requested.");}
         if(resume){
             resumes++;
             retryAt=lastFrame+400000000;
@@ -483,13 +330,12 @@ static XrResult XRAPI_CALL onButton(XrSession session, const XrActionStateGetInf
 
 static XrResult XRAPI_CALL onDestroy(XrInstance instance) {
     XrResult rc = destroy(instance);
-    startSaver();
     left = right = stick = XR_NULL_HANDLE;
     leftSpace = rightSpace = XR_NULL_HANDLE;
     active = queried = finished = pendingStop = releaseButton = ready = false;
-    count=head=0; historyBase=lastBase=XR_NULL_HANDLE; lastFrame=0;
-    tracking=resume=haveLock=false;
-    pendingCue=CUE_OFF;
+    count=head=0; historyBase=XR_NULL_HANDLE; lastFrame=0;
+    tracking=resume=false;
+    autoRequest=autoAttempted=false;autoStart=0;
     return rc;
 }
 
@@ -513,15 +359,15 @@ static XrResult XRAPI_CALL getProc(XrInstance instance, const char *name, PFN_xr
 static XrResult XRAPI_CALL createInstance(const XrInstanceCreateInfo *info, const XrApiLayerCreateInfo *chain,
                                           XrInstance *instance) {
     wchar_t trial[2]={0};
-    bool opted=GetEnvironmentVariableW(L"DOCKALIGN_TRIAL",trial,2)==1 && trial[0]==L'1';
-    DWORD n=GetEnvironmentVariableW(L"DOCKALIGN_LOG",logPath,32768);
+    bool opted=GetEnvironmentVariableW(L"SMARTALIGN_TRIAL",trial,2)==1 && trial[0]==L'1';
+    DWORD n=GetEnvironmentVariableW(L"SMARTALIGN_LOG",logPath,32768);
     bool logging=n && n<32768;
-    n=GetEnvironmentVariableW(L"DOCKALIGN_PROFILE",profilePath,32768);
+    n=GetEnvironmentVariableW(L"SMARTALIGN_PROFILE",profilePath,32768);
     bool compatible=!strcmp(info->applicationInfo.applicationName,"Visual Pinball X") &&
         (info->applicationInfo.applicationVersion==0x1081 || (opted && info->applicationInfo.applicationVersion>0x1081));
     bool configured=n && n<32768 && readProfile();
     passthrough=true;announced=false;waitingFrames=0;
-    pendingCue=CUE_OFF;
+    autoRequest=autoAttempted=false;autoStart=0;
     XrApiLayerCreateInfo next = *chain;
     next.nextInfo = chain->nextInfo->next;
     nextProc = chain->nextInfo->nextGetInstanceProcAddr;
@@ -542,10 +388,6 @@ static XrResult XRAPI_CALL createInstance(const XrInstanceCreateInfo *info, cons
     LOAD(xrLocateSpace, locate);
     LOAD(xrLocateViews, views);
     LOAD(xrGetActionStateBoolean, button);
-    siblingPath(capturePath,profilePath,L"height-lock.txt");
-    lastToken=0;DeleteFileW(capturePath);
-    siblingPath(soundSettings,profilePath,L"alignment-sounds.txt");
-    findSoundFiles();
     passthrough=false;
     report("OpenXR connected. Waiting for VPX grip actions.");
     return XR_SUCCESS;
@@ -556,7 +398,7 @@ failed:
 
 __declspec(dllexport) XrResult XRAPI_CALL xrNegotiateLoaderApiLayerInterface(
     const XrNegotiateLoaderInfo *loader, const char *name, XrNegotiateApiLayerRequest *request) {
-    if (!loader || !request || !name || strcmp(name, "XR_APILAYER_LOCAL_dock_align") ||
+    if (!loader || !request || !name || strcmp(name, "XR_APILAYER_LOCAL_smart_align") ||
         loader->minInterfaceVersion > 1 || loader->maxInterfaceVersion < 1 ||
         loader->maxApiVersion < XR_MAKE_VERSION(1, 0, 0) || request->structSize < sizeof *request)
         return XR_ERROR_INITIALIZATION_FAILED;

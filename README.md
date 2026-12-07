@@ -1,223 +1,52 @@
-# Ghostie's DockAlign
+# VPX SmartAlign — 0.1 development preview
 
-**Line up your virtual pinball table with your physical cabinet in Visual Pinball VR.**
+A small Windows x64 VPX BGFX plugin for a custom physical cabinet with both VR controllers in a fixed dock, including a rear-right dock. Based on Ghostie's DockAlign (MIT; original license retained).
 
-I built DockAlign because I wanted to put my Quest controllers in their holders, press one button, and have the virtual flippers line up with my hands. I also wanted the table to stay the same size every time I did it.
+## What it does
 
-DockAlign uses the two tracked controllers to position and orient the table. You set the width once, so small differences in controller placement won't resize the cabinet. DockAlign also includes a live control map, button remapping, physical nudging, and support for the optional pull plunger.
+* Uses two fresh OpenXR grip positions to infer a physical lockbar center, orientation, elevation and width. The controller holders need not be beside the flippers or at equal heights.
+* Averages 300 ms of stable tracked positions and checks the measured horizontal separation and signed height difference against the saved dock profile.
+* Supplies synthetic lockbar endpoints to VPX's own controller calibration. VPX determines uniform table scale from width and its table geometry; depth and playfield slope are not independently scaled.
+* Optional one-shot automatic alignment during the first 30 seconds of an OpenXR instance; manual retry with a Pinscape keyboard button or left thumbstick click. Locks after delivering a complete pair. Uses a Windows confirmation beep and a local log.
+* No resident app, launcher, hardware presets, nudge or plunger configuration, update checker or telemetry.
 
-**Once you've enabled automatic alignment, you can close DockAlign.** Launch tables directly in VPX or through your usual frontend. When you're ready to line up the table, dock both controllers and tap the alignment button.
+## Build
 
-![Ghostie's DockAlign showing cabinet setup, table measurements and optional VR launch controls](docs/images/alignment.png)
+Windows 64-bit, LLVM-MinGW clang x64 (UCRT), .NET Framework 4 compiler, and the OpenXR headers in VPX's third-party/include or Khronos OpenXR SDK source include directory (must contain openxr/openxr_loader_negotiation.h).
 
-## What you'll need
+    powershell -ExecutionPolicy Bypass -File source/Build.ps1 -Compiler C:\path\to\clang.exe -OpenXRInclude C:\path\to\include
 
-- Windows x64 and a working PC VR setup that can already play a VPX table through OpenXR.
-- **Visual Pinball X 10.8.1 BGFX x64** with its matching scripts. Build **10.8.1.5436** is the verified build.
-- Two tracked VR controllers and fixed holders on the cabinet.
-- Alignment works with other cabinets that can hold the two controllers in a repeatable position. For the included control layout, the original **X-Arcade Arcade2TV-XR** connected by USB in **purple Pinball/Solo mode**. The physical plunger accessory is optional.
+The build runs the portable geometry checks and generates dist/SmartAlign.exe plus the native plugin and layer.
 
-Other eligible BGFX builds can be tried with a one-time opt-in. Compatibility with those builds is unverified. VPX 10.8.0 is unsupported for alignment. The original XR is the only cabinet with a built-in control layout in this release.
+## Setup
 
-## Updating from v1.1.0
+1. Close VPX. Run SmartAlign.exe from dist; select VPinballX_BGFX64.exe and the matching VPX INI (default is the 10.8 profile). Disable original DockAlign first.
+2. Measure the physical lockbar width and the horizontal separation of the left and right controller **grip origins** when seated, not the outside edges. Enter right grip height minus left grip height.
+3. Determine the yaw from the projected left-to-right dock baseline to the physical lockbar's left-to-right axis. Positive rotates the baseline from +X toward +Z in OpenXR (clockwise on a top view with +Z down). Enter -180 to +180 degrees.
+4. Measure the offset from the midpoint of the two grip origins to the lockbar center, in cabinet axes: right positive, forward away from the player positive, up positive. For a rear-right dock, right and forward are usually negative. Example values are NOT measurements of your cabinet.
+5. Install/save. First test with automatic alignment off: enter VR, wake and dock both controllers, look at them, then press the cabinet alignment button or click left stick. Enable automatic alignment after confirming fit. A newer VPX binary needs explicit trial consent.
+6. View log in the utility if tracking fails. A manual alignment attempt with both controllers tracked logs their measured horizontal spacing and signed height difference, even if the profile does not match. The plugin does not silently reuse an old pose. Disable in the utility or VPX plugin settings; restore the original INI backup to reverse global scale/binding changes.
 
-Close VPX and DockAlign. Merge the Windows download into your existing DockAlign folder and keep **settings**. The native files are unchanged. Review conflicting settings on your next launcher session. Use **Check for updates** for future releases.
+## Pinscape cabinet button
 
-## Updating from v1.0.0
+The setup utility defaults to Numpad 5 for SmartAlign and Numpad 0 for traditional headset recentering, so an existing Pinscape Numpad 5 button needs no firmware change. Select the reversed pair if preferred. Numpad 8 and 2 retain the normal VPX height controls. Use the numeric keypad scancodes, not the top-row number keys.
 
-Close VPX and DockAlign. Merge the contents of the new DockAlign folder into your existing folder, replacing matching files and keeping **settings**. For direct launches, run **Automatic alignment → Install or refresh** in each VPX installation. The updated plugin identifies the active table for distance calibration.
+The default resulting VPX 10.8 INI entries are:
 
-## Getting started
+    [Input]
+    Mapping.VRControllerCalibration = OpenXR;12 | Key;93
+    Mapping.VRCenter = Key;98
 
-1. Download **`Ghosties-DockAlign-v1.1.0.zip`** from this repository's **Releases** section. Extract the entire folder somewhere permanent where you can save files. Keep the `layer` and `plugin` folders beside `DockAlign.exe`.
-2. Close VPX, connect the cabinet in purple mode, and run **DockAlign.exe**.
-3. On the main screen, check **Lockbar width** and select **Save alignment**. You can fine-tune the fit after playing a table.
-4. Open **Controls and nudge**. Select the cabinet's main port. Windows may call it an Xbox 360 Controller. Press both side flippers and check that the correct positions light up in **View live cabinet map**.
-5. Choose **Save all** to apply the cabinet preset, including the plunger axis and nudge setup. Choose **Save buttons only** if you already have analog controls you want to keep.
-6. Open **Automatic alignment**, browse to the exact `VPinballX_BGFX64.exe` you use, and choose **Install or refresh**. This installs the VPX plugin and updates your standard VPX profile. DockAlign backs up the profile before changing it.
+The OpenXR binding is required for the layer to end VPX's calibration toggle after the stable pair is delivered. Press and release the cabinet button once; do not hold it while aligning. The installer preserves other alternative bindings, refuses conflicting keypad or left-stick mappings, and backs up the INI. If per-table settings override global mappings, adjust those in VPX as well. Disabling the plugin alone leaves the selected mappings; restore the backup to revert them.
 
-If you have several VPX installations, repeat step 6 for each supported copy. The last installation you refresh is also the one DockAlign uses for **Save and play in VR**.
+## Limitations and next milestones
 
-### Align your first table
+This is a first source preview, not a headset-validated release. The inherited adapter targets VPX 10.8.1 BGFX build 5436; later compatible-looking builds require opt-in. SmartAlign changes the adapter and needs fresh Windows/runtime testing even on that build. The left stick click must be reserved for VPX controller calibration; the installer rejects conflicts in the selected INI, but per-table overrides can still interfere. The automatic attempt is per OpenXR instance, not necessarily per table if VPX reuses its instance.
 
-1. Start PC VR and open a table in VPX. Close any in-game menus.
-2. Wake both controllers. Place the left controller in the left holder and the right controller in the right holder. Look toward the holders so both controllers are visible to the headset.
-3. Tap and release **L5**, the middle button in the middle row of the left bank. You can also click the **left VR thumbstick** once.
-4. Keep the controllers still. By default you'll hear a soft tap followed by a rising chime when the alignment locks. Check the virtual flipper positions against your hands.
+Two controller positions alone cannot prove the controllers are in the dock. Short baselines amplify yaw error; do not enable auto until manual alignment is reliable. Controller-orientation fusion, single-controller fallback, a point-capture calibration wizard and per-table geometry compensation are planned, not implemented. Controllers may sleep or lose tracking when occluded. No exact cabinet dimensions are assumed.
 
-You can pick up the controllers after the chime. Repeat the alignment whenever you change tables or reset your VR room origin.
+The installer only changes SmartAlign enable, VR controller and headset calibration bindings, lockbar width and the two controller calibration settings. It backs up the selected INI. It does not remap flippers or modify cabinet controls, tables or hardware. The layer retains the upstream process-local Virtual Desktop compatibility-layer exclusion; real runtime behavior must be tested.
 
-**If a controller falls asleep**, DockAlign cancels the request when it loses tracking and keeps the previous alignment. Wake both controllers, put them back in the holders, and press alignment again. This prevents a cancelled request from aligning the table while you're holding the controllers. If the left controller is asleep, use L5 to send the request from the cabinet.
+## Credits
 
-<details>
-<summary>Change or mute the alignment sounds</summary>
-
-Open **Alignment sounds** to preview or change each cue independently. Missing tracking and timeouts have spoken reminders by default. The voice clips are included with the app and play offline. Choose **Off** for any cue you want to silence.
-
-![Alignment sound choices and preview buttons](docs/images/sounds.png)
-
-</details>
-
-## Keep the position you found in VR
-
-Align once on a familiar table. Use **Virtual Reality Settings → View Offset** in VPX to adjust X, Y and Z. Your existing height buttons work too. Exit VPX completely without recentering again, then open DockAlign before starting another table.
-
-**Keep position** saves the changes shown on the main screen. Your next alignment uses them on every table. Ignore the offer if you only wanted a temporary adjustment.
-
-![Example showing changes to Table right, Table away and Raise player](docs/images/position.png)
-
-**Automatically save position changes** is off by default. Enable it before aligning to skip the review. A windowless helper waits for VPX to finish writing its settings. DockAlign's main window can stay closed. The helper skips automatic saving if it cannot calculate all three directions.
-
-DockAlign accounts for the table's starting position. The raw VPX offsets can differ from the numbers shown here. Width stays fixed. Leave rotation and scale alone while adjusting. For manual entry while playing, choose **Enter VPX offsets** and copy only the axes you changed.
-
-To undo a change, enter the previous measurements and choose **Save alignment**. Each capture also backs up the previous measurements in `settings/before-alignment-*.txt`.
-
-
-## Fine-tune the fit
-
-DockAlign uses one cabinet calibration across all tables. The defaults fit my setup. Start with a familiar table, then check a few others before settling on your measurements. Table authors sometimes model cabinets and playfields at slightly different heights.
-
-| Setting | Default | What increasing it does |
-| --- | ---: | --- |
-| Lockbar width | 65 cm | Makes the entire virtual table larger |
-| Table right | 0 cm | Moves the table to your right |
-| Table away | −25 cm | Moves the table farther from you |
-| Raise player | −3 cm | Makes you feel taller by lowering the table |
-
-Measure the width across the front of the cabinet where your hands rest. The spacing between the controller holders can be different.
-
-If the virtual buttons are 4 cm too far away, subtract 4 from **Table away**. If the playfield feels too high, increase **Raise player**. Choose **Save alignment**, return to the table, and tap alignment again. You can make these adjustments while a table is running.
-
-## Cabinet controls
-
-![Live Arcade2TV-XR cabinet map with labeled sticks, linked buttons, nudge readings and plunger travel](docs/images/cabinet.png)
-
-Read the map from the player's side. **L** and **R** identify the two button banks. Each bank is numbered left to right, starting at the top.
-
-| Physical control | Default action |
-| --- | --- |
-| Left and right side buttons | Left and right flippers |
-| Top left Menu button or R7 | Coin 1 |
-| Top right button | Start game |
-| L1 / R1 | Left / right MagnaSave |
-| L5 | DockAlign |
-| L4 or R4 | Table up |
-| L7 | Table down |
-| L8 | VPX tweak menu |
-| R2 | Launch ball |
-| Right stick left / right | Exit game / toggle coin door |
-| R5 / R8 | Coin-door volume up / down on supported ROMs |
-| L2, R3, R6 | Unassigned |
-
-Click a position on the live map or double-click a row in setup to change its VPX actions. Use **Learn selected input** if a physical button sends a different signal than expected. Hover over the setup controls for help.
-
-### Why some controls are linked
-
-In purple mode, several physical controls send identical signals to the PC. Each linked pair has a matching letter and color on the map. Changing either position changes both.
-
-- **Link A** pairs the left side flipper with L3.
-- **Link B** pairs the right side flipper with L6.
-- **Link C** pairs L4 with R4.
-
-The two Coin 1 buttons send independent signals. You can reassign either one separately.
-
-The sticks also share inputs with the cabinet hardware.
-
-- **Left stick and physical nudge** share the same X/Y axes. Nudge tuning affects both.
-- **Right stick up/down and the physical plunger** share Axis 5. Pulling down on the stick mimics pulling the rod. Cabinet nudging pauses while the rod is pulled.
-
-### Nudge and plunger tuning
-
-| Control | Starting settings |
-| --- | --- |
-| Nudge | Intent Sensor, 60% strength, 15% dead zone on both axes |
-| Nudge axes | 9.80665 m/s² unit scale, 0.85 limit, X normal, Y reversed |
-| Plunger | Axis 5, 0% dead zone, 1.00× travel scale, 100% travel limit |
-
-**Tune nudge** shows live input and recent peaks. Release the plunger, center the left stick, and tap the cabinet. If the ball moves too much, lower strength in small steps. **Save nudge** applies those changes independently.
-
-**Tune plunger** compares raw pull with the travel sent to VPX. If the meter moves backward, check **Reverse pull**. For a separate plunger device, use **Detect pull plunger** with the rod at rest, then pull and release it. Choose **Use settings**, then **Save all**. Launch behavior also depends on the table.
-
-To save plunger changes while keeping your current nudge setup, clear **Include nudge in Save all**. Clearing that box preserves your current nudge settings.
-
-## Troubleshooting
-
-<details>
-<summary>Do I have to launch tables through DockAlign?</summary>
-
-No. With automatic alignment installed, the plugin loads inside VPX. DockAlign can stay closed and nothing needs to start with Windows. You still choose when to align by pressing the button.
-
-The optional **Save and play in VR** button uses private copies of VPX settings in DockAlign's `settings` folder. Normal launches use the standard VPX profile. A frontend that supplies a different executable or custom INI may bypass your setup.
-
-</details>
-
-<details>
-<summary>Buttons work on the map but do nothing in VPX</summary>
-
-Close VPX and verify the executable under **Automatic alignment**. Choose **Install or refresh**, save your controls again, and reopen the table. Check for custom INI files or table overrides.
-
-If only **Coin 1** fails, check that VPX is loading the matching 10.8.1 PinMAME scripts. An older `VPMKeys.vbs` can still expect fixed keyboard codes. If you keep 10.8.0 for another launcher, keep its scripts in its own installation.
-
-</details>
-
-<details>
-<summary>How do I adjust backglass volume?</summary>
-
-On Williams WPC tables, push the right stick right to open the coin door. Outside the service menu, press R5 to raise ROM volume or R8 to lower it. Push right again to close the door.
-
-These are service buttons. Inside a menu they can change the selected setting. Other ROMs may behave differently. ROM volume can affect music, speech, and effects together. VPX master volume is available separately in the action editor.
-
-</details>
-
-<details>
-<summary>Alignment stopped working after an update</summary>
-
-Check **Automatic alignment** and `settings/alignment.log`. If you moved DockAlign or the VPX update removed its plugin, choose **Install or refresh** again.
-
-An eligible replacement executable gets its own compatibility choice. Use **Review build choice** to reconsider it. If tracking behaves incorrectly, disable the trial and return to a working build.
-
-</details>
-
-## Settings, backups and removal
-
-Automatic alignment installs files under `plugins/DockAlign` in the selected VPX folder. It updates `%APPDATA%\VPinballX\10.8\VPinballX.ini`. Other VPX installations sharing that file can see those control settings. Gamepad input remains active while the table runs, even if another window has focus.
-
-To turn off automatic alignment, close VPX and choose **Automatic alignment → Disable**. This keeps your controls. You can then remove the dedicated `plugins/DockAlign` folder from each installation.
-
-To roll back the shared settings, close VPX and DockAlign, back up the current INI, and restore the appropriate `settings/before-normal-*.ini` backup as `VPinballX.ini`. Restoring a whole file also reverses later edits. Keep DockAlign's `settings` folder if you want to retain your calibration and custom mappings.
-
-### How launcher settings follow VPX
-
-**Save and play in VR** launches VPX with private global and table INIs. On each launch DockAlign compares normal VPX settings with the last copy it saw. A newly added table plugin setting can now reach a table you have already played.
-
-- Changes to shared preferences follow normal VPX when the private value still matches the previous normal value. Changes made only in the private profile stay there.
-- If both copies disagree about a changed value, check the rows you want from normal VPX. Leave rows unchecked to keep your private choices. Cancel stops the launch before the profiles are written.
-- On the first upgrade there is no history. DockAlign imports new keys, keeps private-only values and asks about differing existing values and private plugin overrides. Some numbers may simply use different decimal formatting.
-- Cabinet controls, alignment position and scale, DockAlign activation, editor preferences and recent history stay separate. Direct VPX launches continue to use their usual settings.
-
-The launcher reads the standard 10.8 global INI (falling back to the selected installation) and the table's matching INI (falling back to the folder INI). It cannot discover arbitrary custom profiles passed by other frontends. If a whole source file is missing, the private copy stays available. Removing a key inside an available file can clear an inherited override.
-
-DockAlign stores comparison copies beside its private INIs with the suffix `.upstream`. Keep these files private along with your settings. Before migration or a merge that changes an existing profile, DockAlign saves the prior INI under `settings/profile-backups`. To undo, close both programs, restore the matching private INI and its saved comparison copy if present. To review an older profile again, move its `.upstream` file aside. Your cabinet measurements live separately in `cabinet.txt`.
-
-### Checking for updates
-
-Click **Check for updates** in the main window. DockAlign contacts the public GitHub Releases API only when you click. It compares versions locally and offers to open the release page. It sends no table names or settings. GitHub receives normal connection information and the DockAlign version. Downloads and installation remain manual. If GitHub is unavailable, alignment still works offline.
-
-## Reporting an issue
-
-Please include your VPX build, headset and OpenXR runtime, cabinet mode, table name, and whether you launched directly or through DockAlign. For alignment issues, include the relevant lines from `settings/alignment.log`. Remove personal paths before posting.
-
-The download includes a longer guide in `Start here.txt` and build and test notes in `source/Verification.txt`.
-
-## Building from source
-
-For a ready-to-run Windows copy, use the ZIP attached to the [latest release](https://github.com/GhostieVR/Ghosties-VPX-DockAlign/releases/latest).
-
-To build on Windows x64, install LLVM-MinGW x64 UCRT and the .NET Framework 4 compiler. Use the OpenXR headers in `third-party/include` from [VPX revision af26b2d93](https://github.com/vpinball/vpinball/tree/af26b2d9392b4c9ec3e3edff4bbd69562085a44c). Run this from the repository root in PowerShell, adjusting both paths.
-
-```powershell
-.\source\Build.ps1 -Compiler C:\llvm-mingw\bin\clang.exe -OpenXRInclude C:\vpinball-src\third-party\include
-```
-
-This creates `DockAlign.exe`, `layer/DockAlign.dll` and `plugin/DockAlignPlugin.dll`. Keep the supplied manifest, sounds and plugin configuration alongside them. See [verification notes](source/Verification.txt) for the Windows integration tests and their local VPX dependencies.
-
+Derived from [Ghostie's VPX DockAlign](https://github.com/GhostieVR/Ghosties-VPX-DockAlign). See LICENSE for original MIT copyright and permission.
