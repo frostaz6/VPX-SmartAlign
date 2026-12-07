@@ -21,5 +21,10 @@ Copy-Item "$root\layer\SmartAlign.json" "$dist\layer\"
 Copy-Item "$root\plugin\plugin.cfg" "$dist\plugin\"
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 "/out:$dist\SmartAlign.exe" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "$PSScriptRoot\SmartAlign.cs"
 if($LASTEXITCODE){throw 'Settings app compilation failed'}
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 /main:BindingTests "/out:$dist\binding_test.exe" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "$PSScriptRoot\SmartAlign.cs" "$PSScriptRoot\BindingTests.cs"
+if($LASTEXITCODE){throw 'Binding test compilation failed'}
+& "$dist\binding_test.exe"
+if($LASTEXITCODE){throw 'Binding tests failed'}
+Remove-Item "$dist\binding_test.exe"
 Copy-Item "$root\README.md","$root\LICENSE" $dist
 Write-Host "Package: $dist"

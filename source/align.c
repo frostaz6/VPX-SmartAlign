@@ -161,7 +161,7 @@ static bool settled(XrSpace base,XrTime time,Pair *out) {
     return ok;
 }
 
-static const char lostMessage[]="Tracking lost. Alignment cancelled. Wake and dock both controllers, then click the left stick to retry.";
+static const char lostMessage[]="Tracking lost. Alignment cancelled. Wake and dock both controllers, then press the cabinet alignment key or click the left stick to retry.";
 static bool expired(XrTime time) { return time<start || time-start>8000000000LL; }
 
 static XrResult XRAPI_CALL onViews(XrSession session, const XrViewLocateInfo *info, XrViewState *state,
@@ -174,14 +174,14 @@ static XrResult XRAPI_CALL onViews(XrSession session, const XrViewLocateInfo *in
             ReleaseSRWLockExclusive(&lock);
             return rc;
         }
-        if(!announced){report("Ready. Dock both awake controllers; auto-align if enabled, or click left stick.");announced=true;}
+        if(!announced){report("Ready. Dock both awake controllers; auto-align if enabled, or press the cabinet alignment key.");announced=true;}
         collect(info->space,info->displayTime);
         // One automatic request per OpenXR instance. Never realign during play.
         if(!autoStart || lastFrame<autoStart)autoStart=lastFrame;
         autoRequest=false;
         if(!autoAttempted && !active && profile.automatic){
             Pair candidate;
-            if(lastFrame-autoStart>30000000000LL){autoAttempted=true;report("Automatic alignment window expired; click left stick to retry.");}
+            if(lastFrame-autoStart>30000000000LL){autoAttempted=true;report("Automatic alignment window expired; press the cabinet alignment key or click left stick to retry.");}
             else if(settled(historyBase,lastFrame,&candidate))autoRequest=true;
         }
         // Latch loss even if VPX skips querying grips on this frame. A newly
